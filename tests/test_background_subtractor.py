@@ -14,16 +14,16 @@ from src.input.providers.webcam import WebcamProvider
 
 def main():
 
-    #if len(sys.argv) < 2:
-    #    print(
-    #        "Usage: python -m tests.test_background_subtractor "
-    #        "<video_path>"
-    #    )
-    #    return
+    if len(sys.argv) < 2:
+        print(
+            "Usage: python -m tests.test_background_subtractor "
+            "<video_path>"
+        )
+        return
 #
-    #video_path = sys.argv[1]
+    video_path = sys.argv[1]
 
-    camera = WebcamProvider()
+    video = VideoFileProvider(file_path = video_path)
 
     preprocessor = FramePreprocessor(
         blur_kernel=(5, 5),
@@ -34,21 +34,23 @@ def main():
         history=500,
         var_threshold=16,
         detect_shadows=False,
+        classical_approach=True
     )
 
     try:
-        if not camera.open():
+        if not video.open():
             print("ERROR: Could not open video.")
+            print(video_path)
             return
 
-        #fps = video.get_fps()
-#
-        #if not np.isfinite(fps) or fps <= 0:
-        #    fps = 30.0
-#
-        #frame_count = video.get_frame_count()
+        fps = video.get_fps()
 
-        #frame_period = 1.0 / fps
+        if not np.isfinite(fps) or fps <= 0:
+            fps = 30.0
+
+        frame_count = video.get_frame_count()
+        
+        frame_period = 1.0 / fps
 
         print("camera opened successfully.")
         #print(f"FPS: {fps:.2f}")
@@ -76,7 +78,7 @@ def main():
 
             frame_start = time.perf_counter()
 
-            success, frame = camera.read()
+            success, frame = video.read()
 
             if not success:
                 print("\nVideo playback finished.")
@@ -96,6 +98,7 @@ def main():
             if mask is None:
                 continue
 
+            
             # Step 3: Extract foreground pixels
             foreground = cv2.bitwise_and(
                 frame,
@@ -157,23 +160,23 @@ def main():
             cv2.imshow("3 - Foreground Mask", foreground_color)
             cv2.imshow("4 - Foreground Result", foreground)
 
-            # Progress information
-            #if frame_count > 0:
-            #    progress = frame_number / frame_count * 100
-#
-            #    print(
-            #        f"\rFrame: {frame_number}/{frame_count} "
-            #        f"| Progress: {progress:.1f}%",
-            #        end="",
-            #        flush=True
-            #    )
+             #Progress information
+            if frame_count > 0:
+                progress = frame_number / frame_count * 100
+
+                print(
+                    f"\rFrame: {frame_number}/{frame_count} "
+                    f"| Progress: {progress:.1f}%",
+                    end="",
+                    flush=True
+                )
 
             # Maintain original video frame rate
             elapsed = time.perf_counter() - frame_start
 
-            #remaining = frame_period - elapsed
+            remaining = frame_period - elapsed
 
-            delay = 1#max(1, round(remaining * 1000))
+            delay = max(1, round(remaining * 1000))
 
             key = cv2.waitKey(delay) & 0xFF
 
@@ -187,7 +190,7 @@ def main():
                 subtractor.reset()
 
     finally:
-        camera.release()
+        video.release()
         cv2.destroyAllWindows()
 
         print("\nResources released.")

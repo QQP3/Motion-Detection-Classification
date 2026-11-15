@@ -11,12 +11,10 @@ from src.detection.background_subtractor import BackgroundSubtractor
 from src.detection.mask_cleaner import MaskCleaner
 from src.detection.motion_detector import MotionDetector
 from src.detection.object_tracker import ObjectTracker
+from globalvar import SUBTRACTOR_THRESHOLD
 
 
-STREAM_URL = (
-    "https://video.dot.state.mn.us/public/"
-    "C661.stream/playlist.m3u8"
-)
+STREAM_URL = "https://video.dot.state.mn.us/public/C661.stream/playlist.m3u8"
 
 
 def create_pipeline():
@@ -25,9 +23,10 @@ def create_pipeline():
     return {
         "preprocessor": FramePreprocessor(),
         "background_subtractor": BackgroundSubtractor(
-            history=500,
+            history=2,
             var_threshold=16,
             detect_shadows=False,
+            classical_approach=True
         ),
         "mask_cleaner": MaskCleaner(
             kernel_size=(3, 3),

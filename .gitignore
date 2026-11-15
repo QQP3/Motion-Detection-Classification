@@ -29,6 +29,7 @@ results/*
 
 # Experiments
 experiments/output/
+*.mp4
 
 # Temporary files
 *.log

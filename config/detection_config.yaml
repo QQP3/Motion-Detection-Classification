@@ -2,3 +2,6 @@ detection:
   algorithm: null
   enabled: true
   parameters: {}
+
+thresholds:
+  subtractor_threshold: 10
