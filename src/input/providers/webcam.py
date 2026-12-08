@@ -59,3 +59,16 @@ class WebcamProvider(BaseProvider):
             self.cap = None
 
         self.is_open = False
+
+    def get_resolution(self) -> Tuple[int, int]:
+            if self.cap is None:
+                return 0, 0
+    
+            width = int(
+                self.cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+            )
+            height = int(
+                self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+            )
+    
+            return width, height

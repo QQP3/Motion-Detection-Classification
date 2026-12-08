@@ -69,6 +69,7 @@ class VideoFileProvider(BaseProvider):
 
     def get_resolution(self) -> Tuple[int, int]:
         if self.cap is None:
+            #print("Oh no")
             return 0, 0
 
         width = int(
