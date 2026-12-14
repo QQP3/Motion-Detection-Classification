@@ -4,7 +4,8 @@ detection:
   parameters: {}
 
 thresholds:
-  subtractor_threshold: 30
+  subtractor_threshold: 20
   opening_iterations: 0
   closing_iterations: 2
-  min_fragment_area_ratio: 0.0005
+  min_fragment_area_ratio: 0.001
+  min_distance_area_marge_fragment: 20

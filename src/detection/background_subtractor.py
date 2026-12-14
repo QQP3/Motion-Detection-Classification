@@ -28,7 +28,7 @@ class BackgroundSubtractor:
         history: int = 500,
         var_threshold: float = 16.0,
         detect_shadows: bool = False,
-        classical_approach: bool = False
+        classical_approach: bool = True
     ):
         if history <= 0:
             raise ValueError("History must be positive.")

@@ -1,31 +1,37 @@
 
 import cv2
 import time
-import sys
 
-from src.input.providers.webcam import WebcamProvider
+from src.input.providers.video_file import VideoFileProvider
 from src.detection.preprocessing import FramePreprocessor
 from src.detection.background_subtractor import BackgroundSubtractor
-from src.detection.motion_detector import MotionDetector
-from src.input.providers.video_file import VideoFileProvider
-from src.input.providers.stream_url import StreamURLProvider
 from src.detection.mask_cleaner import MaskCleaner
-from src.detection.object_tracker import ObjectTracker
-from src.detection.fragment_analyzer import Draw_Box
 
-from globalvar import OPENING_ITERATIONS, CLOSING_ITERATIONS, MIN_FRAGMENT_AREA_RATIO
+from src.detection.fragment_analyzer import (
+    Draw_Box,
+    visualize_fragments
+)
+
+from src.detection.component_merger import merge_nearby_components
+
+from src.detection.object_tracker import ObjectTracker
+
+from globalvar import (
+    OPENING_ITERATIONS,
+    CLOSING_ITERATIONS,
+    MIN_FRAGMENT_AREA_RATIO,
+    MIN_DISTANCE_AREA_MERGE_FRAGMENT
+)
 
 
 def main():
-    #camera = WebcamProvider(camera_index=0)
-    
-    #if len(sys.argv) < 2:
-    #    print("Usage: python -m tests.test_video_file_provider <video_path>")
-    #    return
-    video_path = "/home/alonesheep/Documents/code/Projects/Motion Detection Classification/Datas/AI_1_720p_30fps.mp4"
-    #stream = WebcamProvider(camera_index=0)
+
+    video_path = "D:/vasayayeemam/pford/allwork/pyworks/git hub/Motion-Detection-Classification/Datas/AI_1_720p_30fps.mp4"
+
     stream = VideoFileProvider(video_path)
+
     preprocessor = FramePreprocessor()
+
     background_subtractor = BackgroundSubtractor(
         history=500,
         var_threshold=16,
@@ -33,120 +39,139 @@ def main():
         classical_approach=True
     )
 
-
-
     if not stream.open():
-        print("Error: Could not open camera.")
+        print("Error: Could not open video.")
         return
-    
+
     resolution = stream.get_resolution()
-    min_fragment_area = int(resolution[0] * resolution[1] * MIN_FRAGMENT_AREA_RATIO)
-    print(f"The resolution of the provided video is {resolution} so the min_fragment_area is {min_fragment_area}")
-    
-    motion_detector = MotionDetector(min_area=min_fragment_area)
+
+    min_fragment_area = int(
+        resolution[0] * resolution[1] * MIN_FRAGMENT_AREA_RATIO
+    )
+
+    print(
+        f"Video resolution: {resolution}, "
+        f"minimum fragment area: {min_fragment_area}"
+    )
 
     print("Motion detection started.")
     print("Press 'q' to quit.")
     print("Press 'r' to reset the background model.")
-
-    previous_time = time.perf_counter()
+    print("Press SPACE to pause/resume.")
 
     mask_cleaner = MaskCleaner(
-        kernel_size = (3, 3),
-        opening_iterations = OPENING_ITERATIONS,
-        closing_iterations = CLOSING_ITERATIONS,
-       # classical_approach=True
+        kernel_size=(5, 5),
+        opening_iterations=OPENING_ITERATIONS,
+        closing_iterations=CLOSING_ITERATIONS,
     )
 
     object_tracker = ObjectTracker(
         max_disappeared=10,
         max_distance=50,
     )
+
+
+    paused = False
+    previous_time = time.perf_counter()
+
     try:
+
         while True:
-            success, frame = stream.read()
 
-            if not success or frame is None:
-                print("Warning: Could not read camera frame.")
-                break
+            if not paused:
 
-            processed_frame = preprocessor.process(frame)
+                success, frame = stream.read()
 
-            if processed_frame is None:
-                continue
+                if not success or frame is None:
+                    print("Video playback finished.")
+                    break
 
-            foreground_mask = background_subtractor.apply(
-                processed_frame
-            )
+                processed_frame = preprocessor.process(frame)
 
-            cleaned_mask = mask_cleaner.clean(foreground_mask)
+                if processed_frame is None:
+                    continue
 
-            output_frame, labels = Draw_Box(frame, foreground_mask, min_area = min_fragment_area)
-            #regions = motion_detector.detect(cleaned_mask)
-#
-            #tracked_objects = object_tracker.update(regions)
+                # 1. Background subtraction
+                foreground_mask = background_subtractor.apply(
+                    processed_frame
+                )
 
-            #output_frame = motion_detector.draw(
-            #    frame,
-            #    regions,
-            #    show_area=True,
-            #)
+                # 2. Clean the motion mask
+                cleaned_mask = mask_cleaner.clean(
+                    foreground_mask
+                )
 
+                # 3. Extract individual fragments
+                _, labels, fragments = Draw_Box(
+                    frame,
+                    cleaned_mask,
+                    min_area=min_fragment_area
+                )
 
-            #for object_id, tracked_object in tracked_objects.items():
-            #    x, y, width, height = tracked_object.bbox
-#
-            #    cv2.rectangle(
-            #        output_frame,
-            #        (x, y),
-            #        (x + width, y + height),
-            #        (0, 255, 0),
-            #        2,
-            #    )
-#
-            #    cv2.putText(
-            #        output_frame,
-            #        f"ID: {object_id}",
-            #        (x, max(y - 10, 20)),
-            #        cv2.FONT_HERSHEY_SIMPLEX,
-            #        0.6,
-            #        (0, 0, 255),
-            #        2,
-            #    )
+                # 4. Merge nearby fragments
+                merged_fragments = merge_nearby_components(
+                    fragments,
+                    max_distance=MIN_DISTANCE_AREA_MERGE_FRAGMENT
+                )
 
-            current_time = time.perf_counter()
-            elapsed = current_time - previous_time
-            previous_time = current_time
+                # 5. Draw the merged bounding boxes
+                output_frame = visualize_fragments(
+                    frame,
+                    merged_fragments
+                )
 
-            fps = 1.0 / elapsed if elapsed > 0 else 0.0
+                # FPS calculation
+                current_time = time.perf_counter()
+                elapsed = current_time - previous_time
+                previous_time = current_time
 
-            cv2.putText(
-                output_frame,
-                f"Motion regions: {len(labels)}",
-                (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (0, 255, 255),
-                2,
-            )
+                fps = 1.0 / elapsed if elapsed > 0 else 0.0
 
-            cv2.putText(
-                output_frame,
-                f"FPS: {fps:.1f}",
-                (10, 60),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (0, 255, 255),
-                2,
-            )
+                # Display original fragment count
+                cv2.putText(
+                    output_frame,
+                    f"Original fragments: {len(fragments)}",
+                    (10, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.7,
+                    (0, 255, 255),
+                    2
+                )
 
-            cv2.imshow("Live Motion Detection", output_frame)
-            cv2.imshow("Original Foreground Mask", foreground_mask)
-            cv2.imshow("Cleaned Foreground Mask", cleaned_mask)
-            key = cv2.waitKey(1) & 0xFF
+                # Display merged region count
+                cv2.putText(
+                    output_frame,
+                    f"Merged regions: {len(merged_fragments)}",
+                    (10, 60),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.7,
+                    (0, 255, 255),
+                    2
+                )
+
+                # Display FPS
+                cv2.putText(
+                    output_frame,
+                    f"FPS: {fps:.1f}",
+                    (10, 90),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.7,
+                    (0, 255, 255),
+                    2
+                )
+
+                cv2.imshow("Live Motion Detection", output_frame)
+                cv2.imshow("Original Foreground Mask", foreground_mask)
+                cv2.imshow("Cleaned Foreground Mask", cleaned_mask)
+
+            # Keyboard controls
+            key = cv2.waitKey(30 if paused else 1) & 0xFF
 
             if key == ord("q"):
                 break
+
+            elif key == ord(" "):
+                paused = not paused
 
             elif key == ord("r"):
                 background_subtractor.reset()

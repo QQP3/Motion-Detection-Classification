@@ -3,16 +3,9 @@ import cv2
 import numpy as np
 
 
-def analyze_fragments(binary_mask, min_area):
-    """
-    Extract connected motion fragments from a binary mask.
+def analyze_fragments(frame, binary_mask, min_area):
 
-    Args:
-        binary_mask: Single-channel binary image.
-
-    Returns:
-        List of fragment properties.
-    """
+    output = frame.copy()
 
     # Ensure a valid binary mask
     mask = (binary_mask > 0).astype(np.uint8)
@@ -32,30 +25,59 @@ def analyze_fragments(binary_mask, min_area):
     for label in range(1, num_labels):
 
         area = stats[label, cv2.CC_STAT_AREA]
+
         if area < min_area:
-                continue
+            continue
+
         x = stats[label, cv2.CC_STAT_LEFT]
         y = stats[label, cv2.CC_STAT_TOP]
 
         width = stats[label, cv2.CC_STAT_WIDTH]
         height = stats[label, cv2.CC_STAT_HEIGHT]
 
-
         center_x, center_y = centroids[label]
 
+        # Save fragment properties
         fragments.append({
             "label": label,
             "x": x,
             "y": y,
             "width": width,
             "height": height,
-            "area": area,
             "centroid": (center_x, center_y),
-            "aspect_ratio": width / max(height, 1)
+            "area": area
         })
 
-    return fragments, labels
+        # Draw bounding box
+        cv2.rectangle(
+            output,
+            (x, y),
+            (x + width, y + height),
+            (0, 255, 0),
+            1
+        )
 
+        # Draw centroid
+        cv2.circle(
+            output,
+            (int(center_x), int(center_y)),
+            2,
+            (0, 0, 255),
+            -1
+        )
+
+        # Draw fragment label
+        cv2.putText(
+            output,
+            str(label),
+            (x, max(y - 3, 10)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.4,
+            (255, 0, 0),
+            1
+        )
+
+    return output, labels, fragments
 
 
 def visualize_fragments(frame, fragments):
@@ -72,7 +94,6 @@ def visualize_fragments(frame, fragments):
 
         cx, cy = fragment["centroid"]
 
-        # Bounding box
         cv2.rectangle(
             output,
             (x, y),
@@ -81,7 +102,6 @@ def visualize_fragments(frame, fragments):
             1
         )
 
-        # Centroid
         cv2.circle(
             output,
             (int(cx), int(cy)),
@@ -90,7 +110,6 @@ def visualize_fragments(frame, fragments):
             -1
         )
 
-        # Fragment label
         cv2.putText(
             output,
             str(fragment["label"]),
@@ -105,7 +124,11 @@ def visualize_fragments(frame, fragments):
 
 
 def Draw_Box(frame, mask, min_area):
-    fragment, labels = analyze_fragments(mask, min_area)
-    output = visualize_fragments(frame, fragment)
 
-    return output, labels
+    output, labels, fragments = analyze_fragments(
+        frame,
+        mask,
+        min_area
+    )
+
+    return output, labels, fragments
