@@ -1,60 +1,91 @@
+
 import cv2
 import numpy as np
 import random
 
 
 class StatisticalBackgroundSubtractor:
-    """
-    Estimates a static background using randomly sampled video frames
-    and a tolerance-based dominant pixel value.
-    """
 
     def __init__(
         self,
         sample_count=100,
-        tolerance=20,
-        motion_threshold=30,
+        motion_threshold=10,
+        batch_rows=16,
         random_seed=None
     ):
+
         if sample_count < 1:
             raise ValueError("sample_count must be positive.")
 
-        if tolerance < 0:
-            raise ValueError("tolerance cannot be negative.")
-
         if not 0 <= motion_threshold <= 255:
-            raise ValueError("motion_threshold must be between 0 and 255.")
+            raise ValueError(
+                "motion_threshold must be between 0 and 255."
+            )
+
+        if batch_rows < 1:
+            raise ValueError("batch_rows must be positive.")
 
         self.sample_count = sample_count
-        self.tolerance = tolerance
         self.motion_threshold = motion_threshold
+        self.batch_rows = batch_rows
 
         self.rng = random.Random(random_seed)
 
         self.background = None
 
-    def _select_frames(self, provider):
-        """
-        Select a random sample of frames using reservoir sampling.
+    @staticmethod
+    def _to_gray(frame):
 
-        Only sample_count frames are retained in memory.
+        if frame is None:
+            raise ValueError("Received an empty frame.")
+
+        if frame.ndim == 2:
+            return frame
+
+        if frame.ndim == 3 and frame.shape[2] == 3:
+            return cv2.cvtColor(
+                frame,
+                cv2.COLOR_BGR2GRAY
+            )
+
+        raise ValueError("Unsupported frame format.")
+
+    def _select_frames(
+        self,
+        input_manager,
+        provider_name,
+        normalizer
+    ):
+        """
+        Read normalized frames through InputManager.
+
+        Reservoir sampling ensures that frames are selected
+        uniformly from the entire video.
         """
 
         sampled_frames = []
         total_frames = 0
 
         while True:
-            success, frame = provider.read()
+
+            success, frame = input_manager.read(provider_name)
 
             if not success:
                 break
 
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            normalized = normalizer.normalize(frame)
+
+            if normalized is None:
+                continue
+
+            gray = self._to_gray(normalized)
 
             if total_frames < self.sample_count:
+
                 sampled_frames.append(gray.copy())
 
             else:
+
                 index = self.rng.randint(0, total_frames)
 
                 if index < self.sample_count:
@@ -63,194 +94,144 @@ class StatisticalBackgroundSubtractor:
             total_frames += 1
 
         if not sampled_frames:
-            raise ValueError("No frames could be read from the video.")
+            raise ValueError(
+                "No valid frames could be read."
+            )
 
-        return sampled_frames
+        return np.stack(sampled_frames, axis=0)
 
-    def _estimate_pixel(self, pixel_values):
+    def _process_batch(self, frames):
         """
-        Find the densest value range whose total width does not
-        exceed tolerance.
+        Calculate the exact mode for every pixel
+        in a batch of image rows.
 
-        If multiple ranges have the same maximum count,
-        select the one whose median is closest to the overall median.
+        In case of a tie, the smallest grayscale value wins.
         """
-
-        pixel_values.sort()
-
-        overall_median = float(np.median(pixel_values))
-
-        best_count = 0
-        best_distance = float("inf")
-        best_value = 0
-
-        count = len(pixel_values)
-
-        for left in range(count):
-
-            right = left
-
-            while (
-                right < count
-                and pixel_values[right] - pixel_values[left]
-                <= self.tolerance
-            ):
-                right += 1
-
-            window = pixel_values[left:right]
-
-            window_count = len(window)
-            window_median = float(np.median(window))
-
-            distance = abs(window_median - overall_median)
-
-            if (
-                window_count > best_count
-                or (
-                    window_count == best_count
-                    and distance < best_distance
-                )
-            ):
-                best_count = window_count
-                best_distance = distance
-                best_value = window_median
-
-        return best_value
-
-    def _build_background(self, sampled_frames):
-
-        frames = np.stack(sampled_frames, axis=0)
 
         sample_count, height, width = frames.shape
 
-        background = np.zeros((height, width), dtype=np.uint8)
+        pixel_count = height * width
 
-        batch_size = 32
+        values = frames.reshape(
+            sample_count,
+            pixel_count
+        )
 
-        for start_y in range(0, height, batch_size):
+        count_dtype = (
+            np.uint16 if sample_count <= 65535
+            else np.uint32
+        )
 
-            end_y = min(start_y + batch_size, height)
+        histogram = np.zeros(
+            (256, pixel_count),
+            dtype=count_dtype
+        )
 
-            batch = frames[:, start_y:end_y, :]
+        pixel_indices = np.broadcast_to(
+            np.arange(pixel_count, dtype=np.intp)[None, :],
+            values.shape
+        )
 
-            # Shape: (samples, batch_height, width)
-            sorted_batch = np.sort(batch, axis=0)
+        np.add.at(
+            histogram,
+            (
+                values.astype(np.intp),
+                pixel_indices
+            ),
+            1
+        )
 
-            overall_median = np.median(
-                sorted_batch,
-                axis=0
+        # np.argmax returns the first maximum.
+        # Since histogram values are ordered from 0 to 255,
+        # ties select the smallest grayscale value.
+
+        mode_values = np.argmax(
+            histogram,
+            axis=0
+        )
+
+        return mode_values.astype(
+            np.uint8
+        ).reshape(height, width)
+
+    def _build_background(self, frames):
+        """
+        Build the complete background image using
+        batched histogram calculations.
+        """
+
+        sample_count, height, width = frames.shape
+
+        background = np.zeros(
+            (height, width),
+            dtype=np.uint8
+        )
+
+        for start in range(0, height, self.batch_rows):
+
+            end = min(
+                start + self.batch_rows,
+                height
             )
 
-            best_count = np.zeros(
-                overall_median.shape,
-                dtype=np.int16
+            batch = frames[:, start:end, :]
+
+            background[start:end] = self._process_batch(
+                batch
             )
-
-            best_distance = np.full(
-                overall_median.shape,
-                np.inf,
-                dtype=np.float32
-            )
-
-            best_value = np.zeros(
-                overall_median.shape,
-                dtype=np.float32
-            )
-
-            for left in range(sample_count):
-
-                for right in range(left, sample_count):
-
-                    if right > left:
-
-                        valid_range = (
-                                sorted_batch[right].astype(np.int16)
-                                - sorted_batch[left].astype(np.int16)
-                        )
-
-                        if np.all(valid_range > self.tolerance):
-                            break
-
-                        # Each pixel has its own valid window.
-                        valid = valid_range <= self.tolerance
-
-                    else:
-                        valid = np.ones(
-                            overall_median.shape,
-                            dtype=bool
-                        )
-
-                    window_count = right - left + 1
-
-                    # Select pixels for which this window is better.
-                    distance = np.abs(
-                        (sorted_batch[left].astype(np.float32)
-                         + sorted_batch[right].astype(np.float32)) / 2
-                        - overall_median
-                    )
-
-                    better = (
-                            valid
-                            & (
-                                    (window_count > best_count)
-                                    | (
-                                            (window_count == best_count)
-                                            & (distance < best_distance)
-                                    )
-                            )
-                    )
-
-                    # Median of the selected window.
-                    window_median = np.median(
-                        sorted_batch[left:right + 1].astype(np.float32),
-                        axis=0
-                    )
-
-                    best_count[better] = window_count
-                    best_distance[better] = distance[better]
-                    best_value[better] = window_median[better]
-
-            background[start_y:end_y] = np.clip(
-                np.rint(best_value),
-                0,
-                255
-            ).astype(np.uint8)
 
         return background
 
-    def build(self, provider):
+    def build(
+        self,
+        input_manager,
+        provider_name,
+        normalizer
+    ):
         """
-        Build the background model from a video provider.
+        Build the statistical background model.
 
-        The provider must already be opened.
+        The provider must already be opened through InputManager.
         """
 
-        sampled_frames = self._select_frames(provider)
+        sampled_frames = self._select_frames(
+            input_manager,
+            provider_name,
+            normalizer
+        )
 
-        self.background = self._build_background(sampled_frames)
+        self.background = self._build_background(
+            sampled_frames
+        )
 
         return self.background
 
-    def apply(self, frame):
+    def apply(self, normalized_frame):
         """
-        Compare a frame against the estimated background.
+        Compare the current normalized frame against
+        the estimated background.
 
-        Returns a binary motion mask.
+        Differences >= motion_threshold are considered motion.
         """
 
         if self.background is None:
+
             raise RuntimeError(
                 "Background model has not been initialized."
             )
 
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = self._to_gray(normalized_frame)
 
         if gray.shape != self.background.shape:
+
             raise ValueError(
                 "Frame dimensions do not match the background model."
             )
 
-        difference = cv2.absdiff(gray, self.background)
+        difference = cv2.absdiff(
+            gray,
+            self.background
+        )
 
         _, mask = cv2.threshold(
             difference,
